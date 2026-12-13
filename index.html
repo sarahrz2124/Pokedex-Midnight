@@ -40,7 +40,8 @@
   --font-mono:var(--font-main);
 }
 *{box-sizing:border-box;margin:0;padding:0}
-html{scroll-behavior:smooth}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+#scroller{position:fixed;inset:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;scroll-behavior:smooth}
 body{
   font-family:var(--font-main);background:var(--bg);color:var(--text);min-height:100vh;
   background-image:
@@ -418,13 +419,14 @@ body:has(#batchSheet:not([hidden])) .fab{display:none}
 .pick-item small{font-size:10px;line-height:1.2;color:var(--muted);overflow-wrap:anywhere}
 .pick-item.on{border-color:var(--accent);box-shadow:0 0 0 2px rgba(225,6,0,.3)}
 
+.prices span,.stat span,.batch-foot span,label{hyphens:none;overflow-wrap:normal;word-break:normal}
 /* ===== Botón fijo de cámara ===== */
 .fab{position:fixed;z-index:40;right:max(20px,env(safe-area-inset-right));bottom:max(20px,env(safe-area-inset-bottom));
   display:flex;align-items:center;gap:10px;height:60px;padding:0 24px 0 20px;border:none;border-radius:999px;cursor:pointer;
   background:var(--accent);color:#fff;font-weight:700;font-size:15px;letter-spacing:.02em;
   box-shadow:0 0 0 4px rgba(10,10,10,.9),0 12px 32px rgba(225,6,0,.45);transition:transform .15s,box-shadow .2s}
 .fab svg{width:26px;height:26px}
-.fab:hover{transform:translateY(-2px)}
+@media (hover:hover){.fab:hover{transform:translateY(-2px)}}
 .fab:active{transform:scale(.94)}
 .fab:focus-visible{outline:2px solid #fff;outline-offset:4px}
 body:has(.cam-overlay) .fab,body:has(#modalRoot .overlay) .fab{display:none}
@@ -432,7 +434,7 @@ body:has(.cam-overlay) .fab,body:has(#modalRoot .overlay) .fab{display:none}
 .batch-foot{bottom:92px}
 @media (max-width:620px){
   .fab{left:50%;right:auto;transform:translateX(-50%);height:64px;padding:0 28px}
-  .fab:hover{transform:translateX(-50%)}
+  .fab:hover{transform:translateX(-50%)!important}
   .fab:active{transform:translateX(-50%) scale(.94)}
 }
 
@@ -464,6 +466,7 @@ label .field{font-family:var(--font-main);text-transform:none;letter-spacing:0;f
 </style>
 </head>
 <body>
+<div id="scroller">
 <div class="wrap">
 
   <header>
@@ -597,6 +600,7 @@ label .field{font-family:var(--font-main);text-transform:none;letter-spacing:0;f
       </div>
     </form>
   </section>
+</div>
 </div>
 
 <button class="fab" id="fab" aria-label="Escanear cartas con la cámara" title="Escanear cartas">
@@ -965,7 +969,7 @@ function openCamera({ title, sub = 'Encaja la carta dentro del marco', guides = 
         <label>Estado de la carta<select data-c="cond">${condOptions(scanPrefs.cond)}</select></label>
       </div>` : ''}
     <div class="cam-bar"><button class="btn cam-side" data-c="file">Galería</button>
-      <button class="cam-shot" data-c="shot" aria-label="Hacer foto ahora">${scanner ? '<span>AUTO</span>' : ''}</button>
+      <button class="cam-shot" data-c="shot" aria-label="Hacer foto ahora"></button>
       ${scanner ? `<button class="btn primary cam-side cam-done" data-c="done" ${current === 'multi' ? '' : 'hidden'} disabled>Listo · 0</button>` : '<span class="cam-side"></span>'}</div>`;
   document.body.appendChild(ov);
   const q = c => ov.querySelector(`[data-c="${c}"]`);
@@ -1127,10 +1131,10 @@ async function ocrWorker(lang, onProgress, key = lang){
   return ocrWorkers[key];
 }
 /* Prepara un trozo de la carta para leerlo mejor: más grande, en grises y con contraste */
-function ocrCrop(cv, x, y, w, h, { target = 900, bin = false, invert = false } = {}){
+function ocrCrop(cv, x, y, w, h, { target = 900, bin = false, invert = false, raw = false } = {}){
   const sw = cv.width * w, sh = cv.height * h, k = Math.max(1, target / sw);
   const out = document.createElement('canvas'); out.width = Math.round(sw * k); out.height = Math.round(sh * k);
-  const g = out.getContext('2d', { willReadFrequently: true }); g.filter = 'grayscale(1) contrast(1.4)';
+  const g = out.getContext('2d', { willReadFrequently: true }); g.filter = raw ? 'grayscale(1)' : 'grayscale(1) contrast(1.4)';
   g.imageSmoothingQuality = 'high';
   g.drawImage(cv, cv.width * x, cv.height * y, sw, sh, 0, 0, out.width, out.height);
   if (bin || invert) {
@@ -1156,7 +1160,7 @@ function parseName(text){
 }
 /* Código de edición impreso junto al número (SV8a, S12a, SM12a…) */
 function parseSetCode(text){
-  const m = String(text).match(/\b(SVP|SV-P|(?:SV|SM|S|XY|BW|M)\s?\d{1,2}[a-zA-Z]?)\b/i);
+  const m = String(text).match(/(SVP|SV-P|(?:SV|SM|XY|BW|S)\d{1,2}[a-zA-Z](?=\s*\d{1,3}\s*\/|\s|$)|(?:SV|SM|XY|BW|S)\d{1,2}(?=\s+\d{1,3}\s*\/|\s|$))/i);
   if (!m) return '';
   const c = m[1].replace(/\s|-/g, '');
   const mm = c.match(/^([A-Za-z]+?)(\d+)([a-zA-Z]?)$/);
@@ -1164,7 +1168,9 @@ function parseSetCode(text){
 }
 function parseNumber(text){
   const t = String(text).replace(/[Oo](?=\d)|(?<=\d)[Oo]/g, '0').replace(/[|Il](?=\d{2}\b)/g, '1');
-  const m = t.match(/([A-Z]{0,3}\d{1,3})\s*\/\s*([A-Z]{0,3}\d{1,3})/i);
+  const d = t.match(/(\d{1,3})\s*\/\s*(\d{2,3})(?!\d)/);
+  if (d) return d[1] + '/' + d[2];
+  const m = t.match(/\b([A-Z]{1,3}\d{1,3})\s*\/\s*([A-Z]{1,3}\d{1,3})/i);   // TG05/TG30, GG01/GG70…
   if (m) return m[1].toUpperCase() + '/' + m[2].toUpperCase();
   const p = t.match(/\b((?:SWSH|SVP|SV|SM|XY|BW|DP|HGSS|TG|GG|RC)\s*-?\s*\d{1,3})\b/i);
   return p ? p[1].replace(/\s|-/g, '').toUpperCase() : '';
@@ -1211,6 +1217,21 @@ async function readAsianName(canvas, lang){
   return parts.sort((a, b) => b.length - a.length)[0] || '';
 }
 /* Lee una foto de carta: número, idioma y nombre */
+/* Cartas asiáticas sin número de colección (las antiguas): lee el nombre por franjas.
+   No se usa tal cual: sirve de pista para buscar, y la ilustración confirma la carta. */
+async function readAsianHint(canvas, lang){
+  const w = await ocrWorker(OCR_LANG[lang], null, 'name-' + lang);
+  await w.setParameters({ tessedit_pageseg_mode: '7' });
+  const re = SCRIPT[lang] || /[^\x00-\x7f]{2,}/;
+  let best = '';
+  for (const y of [0.02, 0.045, 0.07, 0.095, 0.12]) {
+    const t = (await w.recognize(ocrCrop(canvas, 0.03, y, 0.65, 0.07, { target: 1300, raw: true }))).data.text
+      .replace(/\s+/g, '').replace(/たね|[12１２]?進化|ポケモン|基本|기본|[12]?진화|基礎|[12]?階進化/g, ' ');
+    for (const part of t.split(' ')) { const m = part.match(re); if (m && m[0].length > best.length) best = m[0]; }
+  }
+  await w.setParameters({ tessedit_pageseg_mode: '3' });
+  return best;
+}
 async function readLatinName(w, canvas){
   await w.setParameters({ tessedit_pageseg_mode: '6' });
   for (const o of [{ target: 1300, bin: true }, { target: 1300 }]) {
@@ -1223,15 +1244,17 @@ async function readLatinName(w, canvas){
 async function detectAndRead(canvas, prefLang){
   await loadTesseract();
   const wNum = await ocrWorker('eng', null, 'eng-num');
-  await wNum.setParameters({ tessedit_char_whitelist:'0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-' });
+  await wNum.setParameters({ tessedit_char_whitelist:'0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz- ', preserve_interword_spaces: '1' });
   /* El número suele estar abajo a la izquierda (cartas modernas) o a la derecha (antiguas).
      Pruebo varias preparaciones de la imagen hasta encontrarlo. */
   const tries = [
     [0, 0.8, 0.6, 0.2, { target: 1500, bin: true }, '11'],
+    [0, 0.8, 0.6, 0.2, { target: 2200, bin: true }, '11'],
     [0.4, 0.8, 0.6, 0.2, { target: 1500, bin: true }, '11'],
     [0, 0.76, 1, 0.24, { target: 1800 }, '11'],
     [0, 0.8, 0.6, 0.2, { target: 1500, invert: true }, '11'],
-    [0, 0.84, 0.6, 0.16, { target: 1500, bin: true }, '7']
+    [0, 0.82, 0.6, 0.18, { target: 1500, bin: true }, '6'],
+    [0.4, 0.8, 0.6, 0.2, { target: 2200 }, '11']
   ];
   /* Lee el número de varias formas y guarda todas las lecturas: si dudan (004 o 006),
      la comparación de la ilustración decide cuál es la buena. */
@@ -1248,21 +1271,38 @@ async function detectAndRead(canvas, prefLang){
   await wTxt.setParameters({ tessedit_pageseg_mode: '3' });
   const full = (await wTxt.recognize(ocrCrop(canvas, 0, 0, 1, 1))).data.text;
   if (!number) { number = parseNumber(full); if (number) numbers.push(number); }
-  let lang = prefLang !== 'auto' ? prefLang : null, name = '';
+  let lang = prefLang !== 'auto' ? prefLang : null, name = '', langGuessed = false;
   if (!lang) {
     lang = detectLatinLang(full);
     const latinWords = (full.match(/[A-Za-zÀ-ÿ]{4,}/g) || []).length;
-    if (!lang && latinWords < 8) {
-      for (const l of ['ja', 'ko', 'zh-tw']) {
-        const n = await readAsianName(canvas, l).catch(() => '');
-        if (n) { lang = l; name = n; break; }
-      }
+    /* Si no parece europea, lee la carta entera en japonés, coreano y chino y cuenta caracteres de cada escritura.
+       Un código de edición tipo "SV8a" también indica que es asiática. */
+    if (!lang && (latinWords < 8 || /^(SV|S|SM)\d+[a-z]$/.test(setCode))) {
+      /* Japonés (kana) y coreano (hangul) se leen los dos y gana el que más caracteres propios encuentra;
+         si ninguno, se prueba chino (hanzi). */
+      const count = async (l, re, psm = '3') => {
+        const w = await ocrWorker(OCR_LANG[l], null, 'full-' + l);
+        await w.setParameters({ tessedit_pageseg_mode: psm });
+        const t = (await w.recognize(ocrCrop(canvas, 0, 0, 1, 1, { target: 1200, raw: psm === '11' }))).data.text;
+        return (t.match(re) || []).length;
+      };
+      /* Japonés (kana) contra coreano (hangul) leyendo igual las dos: gana el que más encuentra.
+         Si los dos encuentran poco, se busca hiragana con lectura dispersa (solo existe en japonés) y luego chino. */
+      const kana = await count('ja', /[\u3040-\u30ff]/g), hangul = await count('ko', /[\uac00-\ud7af]/g);
+      if (kana >= 6 && kana > hangul) lang = 'ja';
+      else if (hangul >= 6 && hangul > kana) lang = 'ko';
+      else if (await count('ja', /[\u3040-\u309f]/g, '11') >= 4) lang = 'ja';
+      else if (await count('zh-tw', /[\u4e00-\u9fff]/g) >= 8) lang = 'zh-tw';
     }
-    if (!lang) lang = 'en';
+    if (!lang) { lang = 'en'; langGuessed = true; }
   }
-  if (!name) name = OCR_LANG[lang] ? await readAsianName(canvas, lang).catch(() => '')
-                                   : await readLatinName(wTxt, canvas);
-  return { name, number, numbers, lang, setCode };
+  /* En japonés, coreano y chino la lectura del nombre no es fiable (se lo inventa):
+     esas cartas se identifican solo por número, edición e ilustración. */
+  let hint = '';
+  if (OCR_LANG[lang]) { name = ''; if (!number) hint = await readAsianHint(canvas, lang).catch(() => ''); }
+  else if (!name) name = await readLatinName(wTxt, canvas);
+  const dx = full.match(/\bN[oº°]\.?\s*(\d{1,4})\b/);
+  return { name: langGuessed ? '' : name, number, numbers, lang, setCode, langGuessed, hint, dexNo: dx ? parseInt(dx[1], 10) : null };
 }
 /* Una foto → una fila con la carta encontrada y su precio */
 function newScanRow(shot, o, single){
@@ -1271,11 +1311,17 @@ function newScanRow(shot, o, single){
 }
 async function processScan(r, shot, prefLang){
   try {
-    const { name, number, numbers, lang, setCode } = await detectAndRead(shot.canvas, prefLang);
-    r.lang = lang; r.readName = name; r.readNum = number; r.readNums = numbers; r.readSet = setCode; r.canvas = shot.canvas;
-    r.query = [name, number].filter(Boolean).join(' ');
+    const { name, number, numbers, lang, setCode, langGuessed, hint, dexNo } = await detectAndRead(shot.canvas, prefLang);
+    r.lang = lang; r.langGuessed = langGuessed; r.hint = hint; r.dexNo = dexNo; r.readName = name; r.readNum = number; r.readNums = numbers; r.readSet = setCode; r.canvas = shot.canvas;
+    r.query = [name, number].filter(Boolean).join(' ') || hint || (dexNo ? 'No. ' + dexNo : '');
   } catch(e) { r.status = 'none'; r.err = 'El lector necesita conexión a internet la primera vez. Escribe la carta aquí abajo.'; renderRow(r); return; }
-  if (!r.query) { r.status = 'none'; r.err = 'No he podido leer la carta. Escríbela aquí abajo o repite la foto con más luz y la carta recta.'; renderRow(r); return; }
+  if (!r.query) {
+    r.status = 'none';
+    r.err = OCR_LANG[r.lang]
+      ? 'No he podido leer el número de la carta (abajo, por ejemplo 217/187). Repite la foto un poco más cerca, recta y sin reflejos.'
+      : 'No he podido leer la carta. Repite la foto con más luz, la carta recta y sin reflejos.';
+    renderRow(r); return;
+  }
   r.status = 'loading'; renderRow(r);
   await loadRow(r);
 }
@@ -1366,11 +1412,22 @@ async function findByNumberEdition(lang, num, total, code){
    Miniatura en color de la zona de la ilustración, normalizada (no le afecta la luz), y correlación entre ambas. */
 const ART_W = 16, ART_H = 10;
 function artSig(src, box = [0, 0, 1, 1]){
-  const c = document.createElement('canvas'); c.width = ART_W; c.height = ART_H;
-  const g = c.getContext('2d', { willReadFrequently: true });
   const W = src.naturalWidth || src.width, H = src.naturalHeight || src.height;
   const x0 = W * box[0], y0 = H * box[1], w = W * box[2], h = H * box[3];
-  g.drawImage(src, x0 + w * 0.08, y0 + h * 0.12, w * 0.84, h * 0.36, 0, 0, ART_W, ART_H);
+  /* Reduce poco a poco (a la mitad cada vez): reducir de golpe solo toma puntos sueltos y la huella sale "ruidosa" */
+  let cur = document.createElement('canvas');
+  let cw = Math.max(ART_W, Math.round(w * 0.84)), ch = Math.max(ART_H, Math.round(h * 0.36));
+  cur.width = cw; cur.height = ch;
+  cur.getContext('2d').drawImage(src, x0 + w * 0.08, y0 + h * 0.12, w * 0.84, h * 0.36, 0, 0, cw, ch);
+  while (cw > ART_W * 2 || ch > ART_H * 2) {
+    const nw = Math.max(ART_W, Math.round(cw / 2)), nh = Math.max(ART_H, Math.round(ch / 2));
+    const nx = document.createElement('canvas'); nx.width = nw; nx.height = nh;
+    const ng = nx.getContext('2d'); ng.imageSmoothingQuality = 'high'; ng.drawImage(cur, 0, 0, nw, nh);
+    cur = nx; cw = nw; ch = nh;
+  }
+  const c = document.createElement('canvas'); c.width = ART_W; c.height = ART_H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
+  g.drawImage(cur, 0, 0, ART_W, ART_H);
   const d = g.getImageData(0, 0, ART_W, ART_H).data, n = ART_W * ART_H, v = new Float32Array(n * 3);
   for (let ch = 0; ch < 3; ch++) {
     let m = 0; for (let i = 0; i < n; i++) m += d[i * 4 + ch]; m /= n;
@@ -1391,15 +1448,60 @@ async function rankByArt(r){
       if (Math.abs(l - rr) <= 0.08 && Math.abs(t - b) <= 0.08) mine.push(artSig(r.canvas, [l, t, 1 - l - rr, 1 - t - b]));
   } catch(e) { return; }
   const score = sig => Math.max(...mine.map(m => corr(m, sig)));
-  const scored = await Promise.all(r.matches.slice(0, 12).map(async (m, i) => {
+  const lim = r.needArt ? 30 : 12;
+  const scored = await Promise.all(r.matches.slice(0, lim).map(async (m, i) => {
     const u = imgSmall(m); if (!u) return { i, s: -2 };
     const im = await loadImg(u); if (!im) return { i, s: -2 };
     try { return { i, s: score(artSig(im)) }; } catch(e) { return { i, s: -2 }; }
   }));
   if (scored.every(x => x.s === -2)) return;
   scored.sort((a, b) => b.s - a.s);
-  r.matches = [...scored.map(x => r.matches[x.i]), ...r.matches.slice(12)];
+  r.matches = [...scored.map(x => r.matches[x.i]), ...r.matches.slice(lim)];
   r.artScore = scored[0].s;
+}
+const capName = s => s.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+async function speciesInfo(id){
+  try { const r = await fetch(`https://pokeapi.co/api/v2/pokemon-species/${id}`); if (!r.ok) return null; return await r.json(); } catch(e) { return null; }
+}
+/* Pokémon cuyo nombre japonés/coreano/chino empieza por… (base de datos de PokéAPI) */
+async function speciesByPrefix(prefix){
+  try {
+    const r = await fetch('https://beta.pokeapi.co/graphql/v1beta', { method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ query: 'query($p:String!){pokemon_v2_pokemonspeciesname(where:{name:{_like:$p}},limit:8){pokemon_species_id}}', variables:{ p: prefix + '%' } }) });
+    if (!r.ok) return [];
+    const j = await r.json();
+    return [...new Set(((j.data || {}).pokemon_v2_pokemonspeciesname || []).map(x => x.pokemon_species_id))].slice(0, 4);
+  } catch(e) { return []; }
+}
+async function findByHint(r){
+  const lang = r.lang, tag = (list, l) => list.map(d => ({ ...d, lang: l }));
+  const enCards = async ids => {
+    let out = [];
+    for (const id of ids) { const sp = await speciesInfo(id); if (sp) out = out.concat(tag(await fetchCards('en', capName(sp.name), null).catch(() => []), 'en')); }
+    return out;
+  };
+  /* a) "No. 175" impreso en la carta = número de Pokédex */
+  if (r.dexNo) {
+    const sp = await speciesInfo(r.dexNo);
+    const loc = sp && (sp.names || []).find(n => n.language.name === (ASIAN[lang] || 'en'));
+    let found = loc ? tag(await fetchCards(lang, loc.name, null).catch(() => []), lang) : [];
+    if (!found.length && sp) found = await enCards([r.dexNo]);
+    if (found.length) return found.slice(0, 40);
+  }
+  /* b) el principio del nombre leído (el final suele leerse peor): トゲヒー → トゲヒ → トゲ */
+  const h = r.hint || '';
+  for (let k = h.length; k >= 2; k--) {
+    const found = tag(await fetchCards(lang, h.slice(0, k), null).catch(() => []), lang);
+    if (found.length) return found.slice(0, 40);
+    if (k <= h.length - 2) break;
+  }
+  /* c) si la base no tiene esa carta en su idioma, el mismo Pokémon en inglés (misma ilustración) */
+  if (h.length >= 2) {
+    const ids = await speciesByPrefix(h.slice(0, Math.min(3, h.length)));
+    const found = ids.length ? await enCards(ids) : (h.length > 2 ? await enCards(await speciesByPrefix(h.slice(0, 2))) : []);
+    if (found.length) return found.slice(0, 40);
+  }
+  return [];
 }
 async function loadRow(r){
   let { name, num } = splitQuery(r.query);
@@ -1411,12 +1513,12 @@ async function loadRow(r){
   r.matches = [];
   r.artScore = null;
   /* 1º: por número y edición (lo más fiable, sobre todo en japonés, chino y coreano) */
-  const readings = (r.readNums && r.readNums.length ? r.readNums : [r.readNum]).filter(Boolean).slice(0, 3)
+  const readings = (r.readNums && r.readNums.length ? r.readNums : [r.readNum]).filter(Boolean).slice(0, 4)
     .map(x => x.match(/^(\d{1,3})\/(\d{1,3})$/)).filter(Boolean).map(m => [parseInt(m[1], 10), parseInt(m[2], 10)]);
   r.numSet = new Set(readings.map(x => x[0]));
   if (readings.length || (r.readSet && num != null)) {
     const asian = ['ja', 'ko', 'zh-tw', 'zh-cn'];
-    const langs = asian.includes(r.lang) ? [r.lang, ...asian.filter(l => l !== r.lang)] : [r.lang];
+    const langs = asian.includes(r.lang) ? [r.lang, ...asian.filter(l => l !== r.lang)] : r.langGuessed ? [r.lang, ...asian] : [r.lang];
     const reads = readings.length ? readings : [[num, null]];
     for (const l of langs) {
       const found = (await Promise.all(reads.map(([n, total]) => findByNumberEdition(l, n, total, r.readSet)))).flat();
@@ -1424,15 +1526,27 @@ async function loadRow(r){
       if (uniq.length) { r.matches = uniq; if (l !== r.lang) r.lang = l; break; }
     }
   }
-  /* 2º: por nombre y número */
-  if (!r.matches.length) r.matches = await attempt(name, num);
+  /* 2º: cartas asiáticas sin número (antiguas): por número de Pokédex o por el principio del nombre leído */
+  if (!r.matches.length && !r.numSet?.size && (r.hint || r.dexNo)) { r.matches = await findByHint(r); r.needArt = true; }
+  else if (!r.matches.length) {
+  /* 3º: por nombre y número */
+  r.matches = await attempt(name, num);
   /* Si el nombre leído no es exacto, prueba solo con el nombre y luego solo con el número */
   if (!r.matches.length && name && num != null) r.matches = await attempt(name, null);
   if (!r.matches.length && name && num != null) r.matches = (await attempt('', num)).slice(0, 15);
+  }
   r.status = r.matches.length ? 'ok' : 'none';
   r.err = r.matches.length ? '' : 'No la he encontrado. Corrige el nombre o el número y vuelve a buscar.';
   /* Ordena: primero las de la misma ilustración, y siempre por delante las de ese número */
   if (r.matches.length) await rankByArt(r);
+  if (r.needArt && r.artScore != null && r.artScore < 0.45) {
+    r.matches = []; r.status = 'none';
+    r.err = 'Esta carta no tiene número de colección y no he podido confirmar cuál es por la ilustración. Repite la foto con la carta recta, llenando el marco y sin reflejos.';
+  }
+  if (r.canvas && r.artScore != null && r.artScore < 0.35 && !(r.numSet && r.matches.some(m => r.numSet.has(parseInt(m.localId, 10))))) {
+    r.matches = []; r.status = 'none';
+    r.err = 'He leído la carta, pero ninguna de las que encuentro tiene esa ilustración. Repite la foto más cerca y sin reflejos.';
+  }
   const numOk = m => prefer ? String(m.localId).toUpperCase() === prefer.toUpperCase() : (r.numSet && r.numSet.size ? r.numSet.has(parseInt(m.localId, 10)) : num != null && parseInt(m.localId, 10) === num);
   if (prefer || num != null) r.matches = [...r.matches.filter(numOk), ...r.matches.filter(m => !numOk(m))];
   let idx = 0;
@@ -1563,7 +1677,7 @@ function rowAction(r, a){
   if (a === 'retry') {
     const v = el && el.querySelector('[data-f="q"]') ? el.querySelector('[data-f="q"]').value.trim() : '';
     if (!v) return toast('Escribe el nombre o el número de la carta', true);
-    r.query = v; r.readNum = null; r.readNums = null; r.numSet = null; r.readName = null; r.readSet = null; r.status = 'loading'; r.matches = []; r.det = null; renderRow(r); loadRow(r);
+    r.query = v; r.hint = null; r.dexNo = null; r.needArt = false; r.readNum = null; r.readNums = null; r.numSet = null; r.readName = null; r.readSet = null; r.status = 'loading'; r.matches = []; r.det = null; renderRow(r); loadRow(r);
   }
   if (a === 'manual') {
     if (r.single) closeModal(); else $('#batchSheet').hidden = true;
