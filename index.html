@@ -61,6 +61,8 @@ header{display:flex;align-items:center;justify-content:space-between;gap:16px;fl
   color:var(--text)}
 .brand p{color:var(--muted);font-size:14px}
 .head-actions{display:flex;gap:10px;flex-wrap:wrap}
+#btnAi .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex-shrink:0}
+#btnAi[data-state="ok"] .dot{background:var(--accent);box-shadow:0 0 0 3px rgba(225,6,0,.25)}
 #btnSync .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex-shrink:0}
 #btnSync[data-state="ok"] .dot{background:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.15)}
 #btnSync[data-state="busy"] .dot{background:#fff;animation:blink 1s ease-in-out infinite}
@@ -479,6 +481,7 @@ label .field{font-family:var(--font-main);text-transform:none;letter-spacing:0;f
     </div>
     <div class="head-actions">
       <button class="btn" id="btnSync" data-state="off" title="Sincronizar tus cartas entre dispositivos"><span class="dot"></span><span id="syncText">Sincronizar</span></button>
+      <button class="btn" id="btnAi" data-state="off" title="Leer las cartas con IA"><span class="dot"></span>IA</button>
       <button class="btn" id="btnExport" title="Descargar copia de seguridad">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Exportar
       </button>
@@ -996,10 +999,33 @@ function openCamera({ title, sub = 'Encaja la carta dentro del marco', guides = 
     });
     q('done').onclick = close;
   }
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal:'environment' }, width: { ideal:3840 }, height: { ideal:2160 }, focusMode: { ideal:'continuous' } }, audio:false })
+  /* Cámara: en iPhone se elige la cámara "doble/triple" virtual, que cambia sola al modo macro para enfocar de cerca.
+     En Android se activa el enfoque continuo, y tocar la imagen vuelve a enfocar. */
+  const VCONS = { width: { ideal:3840 }, height: { ideal:2160 }, focusMode: { ideal:'continuous' } };
+  const openStream = async () => {
+    let st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal:'environment' }, ...VCONS }, audio:false });
+    try {
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+      const multi = devs.find(d => /triple|dual wide|dual|tripla|doble/i.test(d.label) && !/front|frontal|delantera/i.test(d.label));
+      const cur = st.getVideoTracks()[0].getSettings().deviceId;
+      if (multi && multi.deviceId !== cur) {
+        const st2 = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: multi.deviceId }, ...VCONS }, audio:false });
+        st.getTracks().forEach(t => t.stop()); st = st2;
+      }
+    } catch(e) {}
+    return st;
+  };
+  openStream()
     .then(st => {
+      if (!ov.isConnected) { st.getTracks().forEach(t => t.stop()); return; }
       stream = st; video.srcObject = st;
       const track = st.getVideoTracks()[0];
+      const caps0 = track.getCapabilities ? track.getCapabilities() : {};
+      if (caps0.focusMode && caps0.focusMode.includes('continuous')) track.applyConstraints({ advanced:[{ focusMode:'continuous' }] }).catch(() => {});
+      ov.querySelector('.cam-stage').addEventListener('click', () => {
+        if (!caps0.focusMode || !caps0.focusMode.includes('single-shot')) return;
+        track.applyConstraints({ advanced:[{ focusMode:'single-shot' }] }).then(() => setTimeout(() => track.applyConstraints({ advanced:[{ focusMode:'continuous' }] }).catch(() => {}), 800)).catch(() => {});
+      });
       const caps = track.getCapabilities ? track.getCapabilities() : {};
       if (caps.torch) {
         const b = q('torch'); b.hidden = false;
@@ -1027,6 +1053,13 @@ function openCamera({ title, sub = 'Encaja la carta dentro del marco', guides = 
   const setRing = p => { q('shot').style.setProperty('--p', p); ov.querySelector('.cam-frame').classList.toggle('locked', p > 0); };
   const setHint = t => { const h = ov.querySelector('.cam-hint'); if (h.textContent !== t) h.textContent = t; };
   const mad = (a, b) => { let d = 0; for (let i = 0; i < N; i++) d += Math.abs(a[i] - b[i]); return d / N; };
+  const sharpHist = [];
+  const sharpNow = () => {
+    const { sx, sy, sw, sh } = frameRect();
+    const c = document.createElement('canvas'); c.width = 360; c.height = Math.round(360 * sh / sw);
+    c.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    return sharpness(c);
+  };
   const autoTimer = scanner ? setInterval(() => {
     if (!video.videoWidth || !ov.isConnected || busyShot) return;
     const { sx, sy, sw, sh } = frameRect();
@@ -1044,10 +1077,13 @@ function openCamera({ title, sub = 'Encaja la carta dentro del marco', guides = 
       const limit = Math.max(7, floor * 2 + 2);
       const hasCard = sd > 16;
       const newCard = !lastShot || mad(g, lastShot) > 16;    // en "Varias": que no sea la misma carta
+      const sharp = sharpNow();
+      sharpHist.push(sharp); if (sharpHist.length > 25) sharpHist.shift();
+      const focused = sharp >= Math.max(...sharpHist) * 0.8;   // nítida comparada con lo mejor que ha visto esta cámara
       if (hasCard && newCard && diff < limit) {
         still++; setRing(Math.min(1, still / 4));
-        setHint('Escaneando… no la muevas');
-        if (still >= 4) { still = 0; setRing(0); lastShot = g; takeShot(); }
+        setHint(still >= 4 && !focused ? 'Enfocando… acerca o aleja un poco el móvil' : 'Escaneando… no la muevas');
+        if (still >= 4 && focused) { still = 0; setRing(0); lastShot = g; takeShot(); }
       } else {
         if (still) setRing(0);
         still = 0;
@@ -1059,8 +1095,11 @@ function openCamera({ title, sub = 'Encaja la carta dentro del marco', guides = 
   let busyShot = false;
   const stopAuto = () => { if (autoTimer) clearInterval(autoTimer); };
   const grab = () => {
-    /* Recorta exactamente lo que se ve dentro del marco */
-    const { sx, sy, sw, sh } = frameRect();
+    /* Recorta lo que se ve en el marco y un margen alrededor: si la carta no encaja justo, no se pierden sus bordes */
+    let { sx, sy, sw, sh } = frameRect();
+    const mx = sw * 0.08, my = sh * 0.1;
+    sx = Math.max(0, sx - mx); sy = Math.max(0, sy - my);
+    sw = Math.min(video.videoWidth - sx, sw + 2 * mx); sh = Math.min(video.videoHeight - sy, sh + 2 * my);
     const cv = document.createElement('canvas'); cv.width = Math.round(sw); cv.height = Math.round(sh);
     cv.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
     return cv;
@@ -1105,6 +1144,42 @@ function sharpness(cv){
   }
   return sq / n - (sum / n) ** 2;
 }
+/* ===== Localizar la carta dentro de la foto =====
+   Busca líneas fuertes (bordes) cerca de los cuatro lados y elige las que forman un rectángulo con forma de carta (63×88).
+   Devuelve la foto recortada a la carta, con un poco de margen arriba (donde va el nombre). */
+function cardCrop(cv){
+  const W = 240, H = Math.round(cv.height * W / cv.width);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(cv, 0, 0, W, H);
+  const d = g.getImageData(0, 0, W, H).data, L = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) L[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
+  const col = new Float32Array(W), row = new Float32Array(H);
+  for (let y = Math.round(H * .25); y < H * .75; y++) for (let x = 0; x < W - 1; x++) col[x] += Math.abs(L[y * W + x + 1] - L[y * W + x]);
+  for (let y = 0; y < H - 1; y++) for (let x = Math.round(W * .25); x < W * .75; x++) row[y] += Math.abs(L[(y + 1) * W + x] - L[y * W + x]);
+  const peaks = (p, lo, hi, edge) => {
+    let m = 0; for (let i = lo; i < hi; i++) m = Math.max(m, p[i]);
+    const out = [[edge, 0.05]];
+    for (let i = Math.max(lo, 1); i < hi - 1; i++) if (p[i] >= p[i - 1] && p[i] >= p[i + 1] && p[i] >= 0.3 * m && m) out.push([i, p[i] / m]);
+    return out;
+  };
+  const Ls = peaks(col, 0, Math.round(W * .35), 0), Rs = peaks(col, Math.round(W * .65), W - 1, W - 1);
+  const Ts = peaks(row, 0, Math.round(H * .35), 0), Bs = peaks(row, Math.round(H * .65), H - 1, H - 1);
+  let best = null;
+  for (const [l, lw] of Ls) for (const [r, rw] of Rs) for (const [t, tw] of Ts) for (const [b, bw] of Bs) {
+    const err = Math.abs((r - l) / Math.max(1, b - t) - 0.716) / 0.716, size = (r - l) * (b - t) / (W * H);
+    const sc = err - (lw + rw + tw + bw) * 0.1 - size * 0.3;
+    if (!best || sc < best[0]) best = [sc, l, t, r, b];
+  }
+  const k = cv.width / W;
+  let [, l, t, r, b] = best; l *= k; t *= k; r = (r + 1) * k; b = (b + 1) * k;
+  const w = r - l, h = b - t;
+  if (w < cv.width * 0.5 || h < cv.height * 0.5) return cv;   // no se ve claro: se usa la foto entera
+  const x0 = Math.max(0, l - w * 0.03), y0 = Math.max(0, t - h * 0.09);
+  const x1 = Math.min(cv.width, r + w * 0.03), y1 = Math.min(cv.height, b + h * 0.03);
+  const out = document.createElement('canvas'); out.width = Math.round(x1 - x0); out.height = Math.round(y1 - y0);
+  out.getContext('2d').drawImage(cv, x0, y0, x1 - x0, y1 - y0, 0, 0, out.width, out.height);
+  return out;
+}
 /* Reduce un canvas a una foto ligera para guardarla */
 function shrink(cv, max = 700){
   const k = Math.min(1, max / Math.max(cv.width, cv.height));
@@ -1131,8 +1206,8 @@ async function ocrWorker(lang, onProgress, key = lang){
   return ocrWorkers[key];
 }
 /* Prepara un trozo de la carta para leerlo mejor: más grande, en grises y con contraste */
-function ocrCrop(cv, x, y, w, h, { target = 900, bin = false, invert = false, raw = false } = {}){
-  const sw = cv.width * w, sh = cv.height * h, k = Math.max(1, target / sw);
+function ocrCrop(cv, x, y, w, h, { target = 900, bin = false, invert = false, raw = false, scale = 0 } = {}){
+  const sw = cv.width * w, sh = cv.height * h, k = scale || Math.max(1, target / sw);
   const out = document.createElement('canvas'); out.width = Math.round(sw * k); out.height = Math.round(sh * k);
   const g = out.getContext('2d', { willReadFrequently: true }); g.filter = raw ? 'grayscale(1)' : 'grayscale(1) contrast(1.4)';
   g.imageSmoothingQuality = 'high';
@@ -1188,13 +1263,23 @@ const LANG_WORDS = {
   it: [/debol[e3]zza/, /r[il1]t[il1]rata/, /resistenza/, /evolve da/, /\bdanni\b/],
   pt: [/fraqueza/, /recuo/, /evolui/, /\bdano\b/, /resist[eê]ncia/]
 };
+/* Palabras típicas de las cartas en cada idioma (cuentan 1) y palabras cortas muy comunes (cuentan 0,5,
+   porque en lecturas con reflejos salen sueltas por casualidad) */
+const VOCAB = {
+  en: 'weakness resistance retreat basic stage evolves attack damage energy opponent bench hand deck card cards height weight turn during after when next also each your this that from with does flip coin heads tails'.split(' '),
+  es: 'debilidad resistencia retirada basico básico fase evoluciona ataque daño dano energía energia rival banca mano mazo carta cartas altura peso turno durante después despues cuando siguiente también tambien hasta desde cada todos este esta puedes tienes juego otro otra tan cuerpo mundo nebulosa lanza moneda cara cruz'.split(' '),
+  fr: 'faiblesse résistance resistance retraite base niveau attaque dégâts degats énergie energie adversaire banc main carte cartes taille poids tour pendant après apres quand votre chaque avec lancez pièce piece face'.split(' '),
+  de: 'schwäche schwache resistenz rückzug ruckzug basis phase entwickelt angriff schaden energie gegner gegnerische bank hand karte karten größe grosse gewicht zug während wahrend nach wenn deine deinen jede diese wirf münze munze kopf zahl'.split(' '),
+  it: 'debolezza resistenza ritirata base fase evolve attacco danni energia avversario panchina mano mazzo carta carte altezza peso turno durante dopo quando ogni questo lancia moneta testa croce'.split(' '),
+  pt: 'fraqueza resistência resistencia recuo básico basico estágio estagio evolui ataque dano energia oponente banco mão mao baralho carta cartas altura peso turno durante depois quando cada este lance moeda cara coroa'.split(' ')
+};
 const STOP = {
-  en: ['the','your','of','this','is','if','from','each','opponent','card','attack','turn','any','that','his','her','for'],
-  es: ['de','la','el','los','las','del','una','tu','tus','si','tienes','que','juego','con','por','al','en','ambos','activo','rival','turno'],
-  fr: ['le','les','des','du','votre','ce','est','et','pour','une','sur','adverse','chaque','tour','vous'],
-  de: ['der','die','das','und','dein','deine','deinen','ist','mit','von','auf','ein','eine','gegnerische','zug'],
-  it: ['il','lo','gli','di','del','della','che','tuo','tua','per','un','una','avversario','turno','dal'],
-  pt: ['o','os','do','da','dos','seu','sua','você','para','com','um','uma','oponente','jogo','turno','não']
+  en: ['the','your','of','is','if','to','for','that','this','any'],
+  es: ['de','la','el','los','las','del','una','tu','tus','si','que','con','por','al','en'],
+  fr: ['le','les','des','du','ce','est','et','pour','une','sur','vous'],
+  de: ['der','die','das','und','dein','ist','mit','von','auf','ein','eine'],
+  it: ['il','lo','gli','di','del','della','che','tuo','tua','per','un','una','dal'],
+  pt: ['o','os','do','da','dos','seu','sua','você','para','com','um','uma','não']
 };
 function detectLatinLang(text){
   const t = String(text).toLowerCase();
@@ -1202,11 +1287,11 @@ function detectLatinLang(text){
   const sc = {};
   for (const l of Object.keys(LANG_WORDS)) {
     sc[l] = LANG_WORDS[l].reduce((a, re) => a + (re.test(t) ? 3 : 0), 0);
-    const st = new Set(STOP[l]); for (const w of words) if (st.has(w)) sc[l]++;
+    const voc = new Set(VOCAB[l]), st = new Set(STOP[l]);
+    for (const w of words) sc[l] += voc.has(w) ? 1 : st.has(w) ? (w.length <= 2 ? 0.5 : 1) : 0;
   }
-  const order = Object.entries(sc).sort((a, b) => b[1] - a[1]);
-  const [best, second] = order;
-  return best[1] >= 3 && best[1] > second[1] * 1.25 ? best[0] : null;
+  const [best, second] = Object.entries(sc).sort((a, b) => b[1] - a[1]);
+  return best[1] >= 3 && best[1] > second[1] * 1.3 ? best[0] : null;
 }
 const SCRIPT = { ja:/[぀-ヿー]{2,}[぀-ヿ一-鿿ー]*/, ko:/[가-힯]{2,}/, 'zh-tw':/[一-鿿]{2,}/, 'zh-cn':/[一-鿿]{2,}/ };
 async function readAsianName(canvas, lang){
@@ -1221,16 +1306,17 @@ async function readAsianName(canvas, lang){
    No se usa tal cual: sirve de pista para buscar, y la ilustración confirma la carta. */
 async function readAsianHint(canvas, lang){
   const w = await ocrWorker(OCR_LANG[lang], null, 'name-' + lang);
-  await w.setParameters({ tessedit_pageseg_mode: '7' });
-  const re = SCRIPT[lang] || /[^\x00-\x7f]{2,}/;
-  let best = '';
-  for (const y of [0.02, 0.045, 0.07, 0.095, 0.12]) {
-    const t = (await w.recognize(ocrCrop(canvas, 0.03, y, 0.65, 0.07, { target: 1300, raw: true }))).data.text
-      .replace(/\s+/g, '').replace(/たね|[12１２]?進化|ポケモン|基本|기본|[12]?진화|基礎|[12]?階進化/g, ' ');
-    for (const part of t.split(' ')) { const m = part.match(re); if (m && m[0].length > best.length) best = m[0]; }
+  const re = new RegExp((SCRIPT[lang] || /[^\x00-\x7f]{2,}/).source, 'g');
+  const runs = [];
+  /* Franjas finas en la parte de arriba (donde va el nombre), en gris y en blanco y negro */
+  await w.setParameters({ tessedit_pageseg_mode: '6' });
+  for (const y of [0, 0.03, 0.06, 0.09, 0.12]) for (const o of [{}, { bin: true }]) {
+    const t = (await w.recognize(ocrCrop(canvas, 0.02, y, 0.7, 0.1, { target: 1300, ...o }))).data.text
+      .replace(/[ \t]+/g, '').replace(/たね|[12１２]?進化|ポケモン|基本|기본|[12]?진화|基礎|[12]?階進化/g, '\n');
+    for (const m of t.match(re) || []) if (m.replace(/ー/g, '').length >= 2) runs.push(m);
   }
   await w.setParameters({ tessedit_pageseg_mode: '3' });
-  return best;
+  return runs;
 }
 async function readLatinName(w, canvas){
   await w.setParameters({ tessedit_pageseg_mode: '6' });
@@ -1248,20 +1334,23 @@ async function detectAndRead(canvas, prefLang){
   /* El número suele estar abajo a la izquierda (cartas modernas) o a la derecha (antiguas).
      Pruebo varias preparaciones de la imagen hasta encontrarlo. */
   const tries = [
-    [0, 0.8, 0.6, 0.2, { target: 1500, bin: true }, '11'],
-    [0, 0.8, 0.6, 0.2, { target: 2200, bin: true }, '11'],
-    [0.4, 0.8, 0.6, 0.2, { target: 1500, bin: true }, '11'],
-    [0, 0.76, 1, 0.24, { target: 1800 }, '11'],
-    [0, 0.8, 0.6, 0.2, { target: 1500, invert: true }, '11'],
-    [0, 0.82, 0.6, 0.18, { target: 1500, bin: true }, '6'],
-    [0.4, 0.8, 0.6, 0.2, { target: 2200 }, '11']
+    [0, 0.92, 0.6, 0.08, { scale: 2 }, '6'],          // abajo a la izquierda (cartas modernas)
+    [0, 0.92, 0.6, 0.08, { scale: 3 }, '11'],
+    [0.4, 0.93, 0.6, 0.06, { scale: 3 }, '6'],        // abajo a la derecha (cartas antiguas)
+    [0.4, 0.92, 0.6, 0.08, { scale: 3, invert: true }, '6'],
+    [0, 0.88, 0.6, 0.12, { scale: 2 }, '6'],
+    [0.4, 0.88, 0.6, 0.12, { scale: 2 }, '6'],
+    [0, 0.84, 1, 0.16, { target: 2800 }, '6'],
+    [0.4, 0.8, 0.6, 0.2, { scale: 3 }, '6'],
+    [0, 0.8, 0.6, 0.2, { target: 1500, bin: true }, '11']
   ];
   /* Lee el número de varias formas y guarda todas las lecturas: si dudan (004 o 006),
      la comparación de la ilustración decide cuál es la buena. */
-  const votes = {}; let setCode = '';
+  const votes = {}; let setCode = '', seen = '';
   for (const [x, y, w, h, o, psm] of tries) {
     await wNum.setParameters({ tessedit_pageseg_mode: psm });
     const t = (await wNum.recognize(ocrCrop(canvas, x, y, w, h, o))).data.text;
+    seen += '\n' + t;
     const nn = parseNumber(t); if (nn) votes[nn] = (votes[nn] || 0) + 1;
     setCode = setCode || parseSetCode(t);
   }
@@ -1273,36 +1362,57 @@ async function detectAndRead(canvas, prefLang){
   if (!number) { number = parseNumber(full); if (number) numbers.push(number); }
   let lang = prefLang !== 'auto' ? prefLang : null, name = '', langGuessed = false;
   if (!lang) {
-    lang = detectLatinLang(full);
-    const latinWords = (full.match(/[A-Za-zÀ-ÿ]{4,}/g) || []).length;
+    /* Todo lo leído de la carta cuenta (también las lecturas de la parte de abajo) */
+    const allText = full + '\n' + seen;
+    lang = detectLatinLang(allText);
+    const latinWords = (allText.match(/[A-Za-zÀ-ÿ]{4,}/g) || []).length;
     /* Si no parece europea, lee la carta entera en japonés, coreano y chino y cuenta caracteres de cada escritura.
        Un código de edición tipo "SV8a" también indica que es asiática. */
-    if (!lang && (latinWords < 8 || /^(SV|S|SM)\d+[a-z]$/.test(setCode))) {
-      /* Japonés (kana) y coreano (hangul) se leen los dos y gana el que más caracteres propios encuentra;
-         si ninguno, se prueba chino (hanzi). */
-      const count = async (l, re, psm = '3') => {
-        const w = await ocrWorker(OCR_LANG[l], null, 'full-' + l);
-        await w.setParameters({ tessedit_pageseg_mode: psm });
-        const t = (await w.recognize(ocrCrop(canvas, 0, 0, 1, 1, { target: 1200, raw: psm === '11' }))).data.text;
-        return (t.match(re) || []).length;
-      };
-      /* Japonés (kana) contra coreano (hangul) leyendo igual las dos: gana el que más encuentra.
-         Si los dos encuentran poco, se busca hiragana con lectura dispersa (solo existe en japonés) y luego chino. */
-      const kana = await count('ja', /[\u3040-\u30ff]/g), hangul = await count('ko', /[\uac00-\ud7af]/g);
-      if (kana >= 6 && kana > hangul) lang = 'ja';
-      else if (hangul >= 6 && hangul > kana) lang = 'ko';
-      else if (await count('ja', /[\u3040-\u309f]/g, '11') >= 4) lang = 'ja';
-      else if (await count('zh-tw', /[\u4e00-\u9fff]/g) >= 8) lang = 'zh-tw';
+    if (!lang) {
+      /* Se lee la zona central de la carta (ataques y texto) como un bloque: es la más fiable.
+         Japonés: mucha hiragana o palabras del juego. Coreano y chino: solo si aparecen palabras del juego
+         (el lector "inventa" letras sueltas de cualquier escritura cuando lee otro idioma). */
+      const center = l => ocrWorker(OCR_LANG[l], null, 'full-' + l).then(async w => {
+        await w.setParameters({ tessedit_pageseg_mode: '6' });
+        return (await w.recognize(ocrCrop(canvas, 0.05, 0.4, 0.9, 0.45, { target: 1200 }))).data.text.replace(/\s+/g, '');
+      });
+      const hits = (t, words) => words.filter(w => t.includes(w)).length;
+      const jt = await center('ja');
+      const kana = (jt.match(/[぀-ヿ]/g) || []).length, hira = (jt.match(/[぀-ゟ]/g) || []).length;
+      const jaWords = hits(jt, ['ポケモン','ダメージ','相手','弱点','抵抗力','にげる','エネルギー','ベンチ','バトル','ワザ','進化','このカード','自分']);
+      if ((hira >= 8 && kana >= 15) || jaWords >= 2) lang = 'ja';
+      else {
+        const kt = await center('ko');
+        const koWords = hits(kt, ['포켓몬','상대','데미지','약점','저항력','후퇴','기본','진화','에너지','벤치','배틀','카드','자신']);
+        if (koWords >= 2) lang = 'ko';
+        else {
+          const ct = await center('zh-tw');
+          const zhWords = hits(ct, ['寶可夢','傷害','對手','弱點','抵抗力','撤退','能量','備戰','招式','進化','宝可梦','伤害','对手','备战']);
+          if (zhWords >= 2) lang = 'zh-tw';
+        }
+      }
     }
-    if (!lang) { lang = 'en'; langGuessed = true; }
+    if (!lang) {
+      await wTxt.setParameters({ tessedit_pageseg_mode: '11' });
+      const more = (await wTxt.recognize(ocrCrop(canvas, 0, 0, 1, 1, { target: 1400, raw: true }))).data.text;
+      await wTxt.setParameters({ tessedit_pageseg_mode: '3' });
+      lang = detectLatinLang(allText + '\n' + more);
+      if (!number) { number = parseNumber(more); if (number) numbers.push(number); }
+    }
+    if (!lang) {
+      /* Sin pistas: el idioma que más tienes en el inventario (o inglés si está vacío) */
+      const freq = {}; for (const c of cards) if (c.lang && !OCR_LANG[c.lang]) freq[c.lang] = (freq[c.lang] || 0) + 1;
+      lang = Object.entries(freq).sort((a, b) => b[1] - a[1])[0]?.[0] || 'en'; langGuessed = true;
+    }
   }
   /* En japonés, coreano y chino la lectura del nombre no es fiable (se lo inventa):
      esas cartas se identifican solo por número, edición e ilustración. */
   let hint = '';
-  if (OCR_LANG[lang]) { name = ''; if (!number) hint = await readAsianHint(canvas, lang).catch(() => ''); }
+  let hints = [];
+  if (OCR_LANG[lang]) { name = ''; hints = await readAsianHint(canvas, lang).catch(() => []); hint = hints.slice().sort((a, b) => b.length - a.length)[0] || ''; }
   else if (!name) name = await readLatinName(wTxt, canvas);
   const dx = full.match(/\bN[oº°]\.?\s*(\d{1,4})\b/);
-  return { name: langGuessed ? '' : name, number, numbers, lang, setCode, langGuessed, hint, dexNo: dx ? parseInt(dx[1], 10) : null };
+  return { name: langGuessed ? '' : name, number, numbers, lang, setCode, langGuessed, hint, hints, dexNo: dx ? parseInt(dx[1], 10) : null };
 }
 /* Una foto → una fila con la carta encontrada y su precio */
 function newScanRow(shot, o, single){
@@ -1311,8 +1421,16 @@ function newScanRow(shot, o, single){
 }
 async function processScan(r, shot, prefLang){
   try {
-    const { name, number, numbers, lang, setCode, langGuessed, hint, dexNo } = await detectAndRead(shot.canvas, prefLang);
-    r.lang = lang; r.langGuessed = langGuessed; r.hint = hint; r.dexNo = dexNo; r.readName = name; r.readNum = number; r.readNums = numbers; r.readSet = setCode; r.canvas = shot.canvas;
+    const card = cardCrop(shot.canvas);
+    const ai = await aiRead(card);
+    if (ai) {
+      Object.assign(r, ai, { canvas: card, ai: true });
+      r.query = [ai.readName, ai.readNum].filter(Boolean).join(' ') || ai.hint || '';
+      if (r.query || r.dexNo) { r.status = 'loading'; renderRow(r); await loadRow(r); if (r.status === 'ok' || r.cands?.length) return; }
+      r.ai = false; r.status = 'reading'; renderRow(r);
+    }
+    const { name, number, numbers, lang, setCode, langGuessed, hint, hints, dexNo } = await detectAndRead(card, prefLang);
+    r.lang = lang; r.langGuessed = langGuessed; r.hint = hint; r.hints = hints; r.dexNo = dexNo; r.readName = name; r.readNum = number; r.readNums = numbers; r.readSet = setCode; r.canvas = card;
     r.query = [name, number].filter(Boolean).join(' ') || hint || (dexNo ? 'No. ' + dexNo : '');
   } catch(e) { r.status = 'none'; r.err = 'El lector necesita conexión a internet la primera vez. Escribe la carta aquí abajo.'; renderRow(r); return; }
   if (!r.query) {
@@ -1459,6 +1577,37 @@ async function rankByArt(r){
   r.matches = [...scored.map(x => r.matches[x.i]), ...r.matches.slice(lim)];
   r.artScore = scored[0].s;
 }
+/* Variantes de kana que el lector confunde */
+const KANA_GROUPS = ['カガ','キギ','クグ','ケゲ','コゴ','サザ','シジ','スズ','セゼ','ソゾ','タダ','チヂ','ツヅッ','テデ','トド','ハバパ','ヒビピ','フブプ','ヘベペ','ホボポ','ウヴゥ','ヤャ','ユュ','ヨョ','アァ','イィ','エェ','オォ','ワヮ'];
+const kanaVariants = ch => (KANA_GROUPS.find(g => g.includes(ch)) || ch).split('');
+/* Trozos de 3 letras de cada lectura (los que más se repiten primero), cada uno con sus variantes de una sola letra;
+   después trozos de 4 y de 2. */
+function nameTerms(readings){
+  const subs = len => {
+    const count = new Map();
+    for (const rd of readings) {
+      const k = rd.replace(/[^゠-ヿ぀-ゟ가-힯一-鿿]/g, '');
+      const seen = new Set();
+      for (let i = 0; i + len <= k.length; i++) {
+        const sub = k.slice(i, i + len); if (sub.replace(/ー/g, '').length < 2 || seen.has(sub)) continue;
+        seen.add(sub); count.set(sub, (count.get(sub) || 0) + 1);
+      }
+    }
+    return [...count.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]);
+  };
+  const out = [];
+  const add = t => { if (!out.includes(t)) out.push(t); };
+  for (const sub of subs(3).slice(0, 6)) {
+    add(sub);
+    [...sub].forEach((ch, i) => kanaVariants(ch).forEach(c => { if (c !== ch) add(sub.slice(0, i) + c + sub.slice(i + 1)); }));
+  }
+  subs(4).slice(0, 3).forEach(add);
+  for (const sub of subs(2).filter(x => !/ー.|.ー/.test(x) || true).slice(0, 4)) {
+    add(sub);
+    [...sub].forEach((ch, i) => kanaVariants(ch).forEach(c => { if (c !== ch) add(sub.slice(0, i) + c + sub.slice(i + 1)); }));
+  }
+  return out;
+}
 const capName = s => s.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 async function speciesInfo(id){
   try { const r = await fetch(`https://pokeapi.co/api/v2/pokemon-species/${id}`); if (!r.ok) return null; return await r.json(); } catch(e) { return null; }
@@ -1488,13 +1637,19 @@ async function findByHint(r){
     if (!found.length && sp) found = await enCards([r.dexNo]);
     if (found.length) return found.slice(0, 40);
   }
-  /* b) el principio del nombre leído (el final suele leerse peor): トゲヒー → トゲヒ → トゲ */
+  /* b) trozos del nombre leído y sus variantes: el lector confunde ブ/プ/フ, ビ/ピ/ヒ, ッ/ツ…
+     Se busca con cada trozo y se juntan las cartas; luego la ilustración elige. */
   const h = r.hint || '';
-  for (let k = h.length; k >= 2; k--) {
-    const found = tag(await fetchCards(lang, h.slice(0, k), null).catch(() => []), lang);
-    if (found.length) return found.slice(0, 40);
-    if (k <= h.length - 2) break;
+  const terms = nameTerms(r.hints && r.hints.length ? r.hints : [h]);
+  const pool = new Map();
+  let queries = 0;
+  for (const term of terms) {
+    if (queries >= 26 || pool.size >= 30) break;
+    queries++;
+    for (const d of await fetchCards(lang, term, null).catch(() => [])) if (!pool.has(d.id)) pool.set(d.id, { ...d, lang, _hits: 0 });
+    for (const d of pool.values()) if (d.name.includes(term)) d._hits++;
   }
+  if (pool.size) return [...pool.values()].sort((a, b) => b._hits - a._hits).slice(0, 30);
   /* c) si la base no tiene esa carta en su idioma, el mismo Pokémon en inglés (misma ilustración) */
   if (h.length >= 2) {
     const ids = await speciesByPrefix(h.slice(0, Math.min(3, h.length)));
@@ -1510,7 +1665,7 @@ async function loadRow(r){
   const lettered = r.readNum && /[A-Z]/i.test(r.readNum) ? r.readNum.split('/')[0] : null;
   if (lettered) { name = r.readName || name.replace(r.readNum, '').trim(); num = null; prefer = lettered; }
   const attempt = async (n, k) => { try { const res = await searchCards(r.lang, n, k); return res.data.slice(0, 15).map(d => ({ ...d, lang: res.lang })); } catch(e) { return []; } };
-  r.matches = [];
+  r.matches = []; r.cands = [];
   r.artScore = null;
   /* 1º: por número y edición (lo más fiable, sobre todo en japonés, chino y coreano) */
   const readings = (r.readNums && r.readNums.length ? r.readNums : [r.readNum]).filter(Boolean).slice(0, 4)
@@ -1518,7 +1673,7 @@ async function loadRow(r){
   r.numSet = new Set(readings.map(x => x[0]));
   if (readings.length || (r.readSet && num != null)) {
     const asian = ['ja', 'ko', 'zh-tw', 'zh-cn'];
-    const langs = asian.includes(r.lang) ? [r.lang, ...asian.filter(l => l !== r.lang)] : r.langGuessed ? [r.lang, ...asian] : [r.lang];
+    const langs = asian.includes(r.lang) ? [r.lang, ...asian.filter(l => l !== r.lang)] : r.langGuessed ? [...new Set([r.lang, 'es', 'en'])] : [r.lang];
     const reads = readings.length ? readings : [[num, null]];
     for (const l of langs) {
       const found = (await Promise.all(reads.map(([n, total]) => findByNumberEdition(l, n, total, r.readSet)))).flat();
@@ -1527,8 +1682,9 @@ async function loadRow(r){
     }
   }
   /* 2º: cartas asiáticas sin número (antiguas): por número de Pokédex o por el principio del nombre leído */
-  if (!r.matches.length && !r.numSet?.size && (r.hint || r.dexNo)) { r.matches = await findByHint(r); r.needArt = true; }
+  if (!r.matches.length && (r.hints?.length || r.hint || r.dexNo)) { r.matches = await findByHint(r); r.needArt = true; if (r.matches.length) r.numSet = new Set(); }
   else if (!r.matches.length) {
+  if (r.canvas && !(r.numSet && r.numSet.size)) r.needArt = true;
   /* 3º: por nombre y número */
   r.matches = await attempt(name, num);
   /* Si el nombre leído no es exacto, prueba solo con el nombre y luego solo con el número */
@@ -1539,12 +1695,20 @@ async function loadRow(r){
   r.err = r.matches.length ? '' : 'No la he encontrado. Corrige el nombre o el número y vuelve a buscar.';
   /* Ordena: primero las de la misma ilustración, y siempre por delante las de ese número */
   if (r.matches.length) await rankByArt(r);
+  /* El número puede haberse leído mal: si la ilustración no coincide, probar por el nombre y quedarse con lo que más se parezca */
+  if (r.canvas && r.matches.length && r.numSet?.size && (r.artScore == null || r.artScore < 0.6) && (r.hints?.length || r.hint)) {
+    const prev = { matches: r.matches, score: r.artScore ?? -1 };
+    r.matches = await findByHint(r);
+    if (r.matches.length) { r.needArt = true; await rankByArt(r); }
+    if (!r.matches.length || (r.artScore ?? -1) <= prev.score) { r.matches = prev.matches; r.artScore = prev.score; r.needArt = false; }
+    else r.numSet = new Set();
+  }
   if (r.needArt && r.artScore != null && r.artScore < 0.45) {
-    r.matches = []; r.status = 'none';
+    r.cands = r.matches.slice(0, 12); r.matches = []; r.status = 'none';
     r.err = 'Esta carta no tiene número de colección y no he podido confirmar cuál es por la ilustración. Repite la foto con la carta recta, llenando el marco y sin reflejos.';
   }
   if (r.canvas && r.artScore != null && r.artScore < 0.35 && !(r.numSet && r.matches.some(m => r.numSet.has(parseInt(m.localId, 10))))) {
-    r.matches = []; r.status = 'none';
+    r.cands = r.matches.slice(0, 12); r.matches = []; r.status = 'none';
     r.err = 'He leído la carta, pero ninguna de las que encuentro tiene esa ilustración. Repite la foto más cerca y sin reflejos.';
   }
   const numOk = m => prefer ? String(m.localId).toUpperCase() === prefer.toUpperCase() : (r.numSet && r.numSet.size ? r.numSet.has(parseInt(m.localId, 10)) : num != null && parseInt(m.localId, 10) === num);
@@ -1580,16 +1744,16 @@ function rowHTML(r){
   const d = r.matches[r.idx];
   const img = (d && imgSmall(d)) || r.photo || '';
   const title = d ? d.name : r.status === 'reading' ? 'Leyendo la carta…' : (r.query || 'Carta escaneada');
-  const meta = r.status === 'reading' ? 'Detectando nombre, número e idioma' : r.status === 'loading' ? 'Buscando la carta y su precio…' : r.status === 'none' ? esc(r.err || 'No la he encontrado. Prueba a escribirla de otra forma, o añádela a mano.')
+  const meta = r.status === 'reading' ? 'Detectando nombre, número e idioma' : r.status === 'loading' ? 'Buscando la carta y su precio…' : r.status === 'none' && r.cands?.length ? 'No estoy segura de cuál es. Toca la tuya:' : r.status === 'none' ? esc(r.err || 'No la he encontrado. Prueba a escribirla de otra forma, o añádela a mano.')
     : [r.det && r.det.setName, d && '#' + (r.det ? r.det.number : d.localId)].filter(Boolean).map(esc).join(' · ');
   const busy = r.status === 'loading' || r.status === 'reading';
   return `<div class="thumb">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : busy ? '' : 'Sin foto'}${busy ? '<div class="spin"><div class="spinner" style="width:22px;height:22px;margin:0"></div></div>' : ''}</div>
     <div style="min-width:0">
       <div class="brow-head"><div style="min-width:0"><h3>${esc(title)}</h3><p class="meta">${meta}</p></div>
-        <div>${r.detected && r.status !== 'reading' ? `<span class="pill auto">Idioma detectado: ${esc(LANGS[r.lang] ? LANGS[r.lang].name : r.lang)}</span>` : ''}${r.artScore != null && r.status === 'ok' && r.idx === 0 ? (r.artScore >= 0.6 ? '<span class="pill auto">Ilustración coincide ✓</span>' : '<span class="pill">Revisa la ilustración</span>') : ''}${r.query && !(r.artScore >= 0.6 && r.idx === 0 && r.status === 'ok') ? `<span class="pill">${r.photo ? 'Leído' : 'Buscado'}: ${esc(r.query)}${r.readSet ? ' · ' + esc(r.readSet) : ''}</span>` : ''}</div></div>
+        <div>${r.detected && r.status !== 'reading' ? (r.langGuessed ? `<span class="pill">Idioma sin detectar: ${esc(LANGS[r.lang] ? LANGS[r.lang].name : r.lang)}, cámbialo si no es</span>` : `<span class="pill auto">Idioma detectado: ${esc(LANGS[r.lang] ? LANGS[r.lang].name : r.lang)}</span>`) : ''}${r.ai && r.status !== 'reading' ? '<span class="pill auto">Leída con IA ✓</span>' : ''}${r.artScore != null && r.status === 'ok' && r.idx === 0 ? (r.artScore >= 0.6 ? '<span class="pill auto">Ilustración coincide ✓</span>' : '<span class="pill">Revisa la ilustración</span>') : ''}${r.query && !(r.artScore >= 0.6 && r.idx === 0 && r.status === 'ok') ? `<span class="pill">${r.photo ? 'Leído' : 'Buscado'}: ${esc(r.query)}${r.readSet ? ' · ' + esc(r.readSet) : ''}</span>` : ''}</div></div>
       ${r.status === 'ok' ? `
       <div class="brow-fields">
-        ${r.matches.length > 1 ? `<div class="pick wide"><span>¿Es otra? Toca la que coincide con tu carta (${r.matches.length})</span><div class="pick-row">${r.matches.slice(0, 15).map((m, i) => `<button type="button" class="pick-item ${i === r.idx ? 'on' : ''}" data-pick="${i}" title="${esc(m.name)}">${imgSmall(m) ? `<img src="${esc(imgSmall(m))}" alt="" loading="lazy">` : `<span class="pick-ph">${esc(m.name)}</span>`}<small>#${esc(m.localId)}${m.setName ? ' · ' + esc(m.setName) : ''}</small></button>`).join('')}</div></div>` : ''}
+        ${r.matches.length > 1 ? `<div class="pick wide"><span>${r.ai || (r.artScore != null && r.artScore >= 0.6) ? '¿Es otra? Toca la que coincide con tu carta' : '<b>Comprueba que es la tuya</b> o toca la correcta'} (${r.matches.length})</span><div class="pick-row">${r.matches.slice(0, 15).map((m, i) => `<button type="button" class="pick-item ${i === r.idx ? 'on' : ''}" data-pick="${i}" title="${esc(m.name)}">${imgSmall(m) ? `<img src="${esc(imgSmall(m))}" alt="" loading="lazy">` : `<span class="pick-ph">${esc(m.name)}</span>`}<small>#${esc(m.localId)}${m.setName ? ' · ' + esc(m.setName) : ''}</small></button>`).join('')}</div></div>` : ''}
         <label>Idioma<select class="field" data-f="lang">${langOptions(r.lang)}</select></label>
         <label>Estado<select class="field" data-f="cond">${condOptions(r.cond)}</select></label>
         <label>Cantidad<input class="field" data-f="qty" inputmode="numeric" value="${r.qty}"></label>
@@ -1600,6 +1764,7 @@ function rowHTML(r){
       </div>
       <p class="est">${r.priced ? '' : 'Calculando precio con las últimas ventas…'}</p>
       <details class="fix-d"><summary>¿No es esta carta?</summary><div class="fix"><input class="field" data-f="q" value="${esc(r.query)}" placeholder="Nombre y número, p. ej. Umbreon ex 161"><button class="btn" data-a="retry">Buscar de nuevo</button></div></details>` : ''}
+      ${r.status === 'none' && r.cands?.length ? `<div class="pick wide"><div class="pick-row">${r.cands.map((m, i) => `<button type="button" class="pick-item" data-cand="${i}" title="${esc(m.name)}">${imgSmall(m) ? `<img src="${esc(imgSmall(m))}" alt="" loading="lazy">` : `<span class="pick-ph">${esc(m.name)}</span>`}<small>#${esc(m.localId)}${m.setName ? ' · ' + esc(m.setName) : ''}</small></button>`).join('')}</div></div>` : ''}
       ${r.status === 'none' ? `<div class="fix"><input class="field" data-f="q" value="${esc(r.query)}" placeholder="Nombre y número, p. ej. Umbreon ex 161"><button class="btn primary" data-a="retry">Buscar</button></div>` : ''}
       <div class="brow-actions">
         ${r.status === 'added' ? '<button class="btn" disabled>Añadida al inventario ✓</button>' : ''}
@@ -1615,6 +1780,7 @@ function renderRow(r){
   el.className = 'brow' + (r.status === 'added' ? ' added' : '');
   el.innerHTML = rowHTML(r);
   const q = f => el.querySelector(`[data-f="${f}"]`);
+  el.querySelectorAll('[data-cand]').forEach(b => b.onclick = () => { const c = r.cands[+b.dataset.cand]; r.matches = [c, ...r.cands.filter(x => x !== c)]; r.cands = []; r.status = 'ok'; r.err = ''; r.artScore = null; selectMatch(r, 0); });
   if (q('mk')) {
     linkPricing(q('mk'), q('buy'), q('sell'), q('chk'));
     if (keep && r.priced) { q('mk').value = keep.mk; q('buy').value = keep.buy; q('sell').value = keep.sell; }
@@ -1677,7 +1843,7 @@ function rowAction(r, a){
   if (a === 'retry') {
     const v = el && el.querySelector('[data-f="q"]') ? el.querySelector('[data-f="q"]').value.trim() : '';
     if (!v) return toast('Escribe el nombre o el número de la carta', true);
-    r.query = v; r.hint = null; r.dexNo = null; r.needArt = false; r.readNum = null; r.readNums = null; r.numSet = null; r.readName = null; r.readSet = null; r.status = 'loading'; r.matches = []; r.det = null; renderRow(r); loadRow(r);
+    r.query = v; r.hint = null; r.hints = null; r.dexNo = null; r.needArt = false; r.readNum = null; r.readNums = null; r.numSet = null; r.readName = null; r.readSet = null; r.status = 'loading'; r.matches = []; r.det = null; renderRow(r); loadRow(r);
   }
   if (a === 'manual') {
     if (r.single) closeModal(); else $('#batchSheet').hidden = true;
@@ -2383,6 +2549,109 @@ function syncModal(){
   }
 }
 $('#btnSync').onclick = syncModal;
+
+/* ===== Lector con IA (Gemini) ===== */
+const AI_KEY = 'midnightcollect-ai';
+let aiCfg = (() => { try { return JSON.parse(localStorage.getItem(AI_KEY)) || null; } catch(e) { return null; } })();
+const AI_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+let aiQuotaUntil = 0, aiWarned = false;
+const AI_LANGS = ['en','ja','ko','zh-tw','zh-cn','th','id','es','fr','de','it','pt'];
+const AI_PROMPT = `You identify Pokémon Trading Card Game cards from a photo. Read ONLY what is printed on the card; never guess or invent.
+- language: the language the card is PRINTED in (look at the attack and ability text), not where the Pokémon is from. Use: en, ja, ko, zh-tw (traditional Chinese), zh-cn (simplified Chinese), th, id, es, fr, de, it, pt.
+- name: the card name exactly as printed, in its own script (e.g. ブラッキーex, 블래키ex, Cosmog, Umbreon V).
+- name_en: the official English name of that card (e.g. Umbreon ex).
+- number: the collector number printed at the bottom, the part before the slash (e.g. "091" from "091/106", or "TG05"). Empty string if there is none.
+- total: the number after the slash (e.g. "106"). Empty string if there is none.
+- set_code: the small expansion code printed next to the number (e.g. "SV8a", "sv2a", "SVI", "PAL"). Empty string if there is none.
+- dex: the National Pokédex number if it is printed on the card, otherwise 0.
+- is_card: false if the photo does not show a Pokémon card.`;
+const AI_SCHEMA = { type: 'OBJECT', properties: {
+  is_card: { type: 'BOOLEAN' }, language: { type: 'STRING', enum: AI_LANGS }, name: { type: 'STRING' }, name_en: { type: 'STRING' },
+  number: { type: 'STRING' }, total: { type: 'STRING' }, set_code: { type: 'STRING' }, dex: { type: 'INTEGER' } },
+  required: ['is_card', 'language', 'name', 'name_en', 'number', 'total', 'set_code', 'dex'] };
+function aiImage(canvas){
+  let c = canvas; const max = 1280;
+  while (Math.max(c.width, c.height) > max * 1.9) { const h = document.createElement('canvas'); h.width = c.width >> 1; h.height = c.height >> 1; h.getContext('2d').drawImage(c, 0, 0, h.width, h.height); c = h; }
+  const k = Math.min(1, max / Math.max(c.width, c.height));
+  const o = document.createElement('canvas'); o.width = Math.round(c.width * k); o.height = Math.round(c.height * k);
+  const g = o.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, o.width, o.height);
+  return o.toDataURL('image/jpeg', 0.88).split(',')[1];
+}
+async function aiCall(model, key, data){
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 25000);
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ contents: [{ parts: [{ text: AI_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data } }] }],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: AI_SCHEMA } }) });
+    if (!res.ok) return { status: res.status };
+    const j = await res.json();
+    const txt = j.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+    return { status: 200, data: JSON.parse(txt) };
+  } catch(e) { return { status: 0 }; } finally { clearTimeout(t); }
+}
+/* Devuelve los mismos datos que el lector normal, o null si no hay clave, cupo o conexión */
+async function aiRead(canvas){
+  if (!aiCfg?.key || Date.now() < aiQuotaUntil || !navigator.onLine) return null;
+  const data = aiImage(canvas);
+  let out = null, quota = 0;
+  for (const m of [aiCfg.model, ...AI_MODELS].filter((x, i, a) => x && a.indexOf(x) === i)) {
+    const r = await aiCall(m, aiCfg.key, data);
+    if (r.status === 200) { if (aiCfg.model !== m) { aiCfg.model = m; localStorage.setItem(AI_KEY, JSON.stringify(aiCfg)); } out = r.data; break; }
+    if (r.status === 429 || r.status === 503 || r.status === 404) { if (r.status === 429) quota++; continue; }
+    if (r.status === 400 || r.status === 401 || r.status === 403) { if (!aiWarned) { aiWarned = true; toast('La clave de Gemini no funciona: revísala en el botón IA. Mientras, uso el lector normal.', true); } return null; }
+    return null;
+  }
+  if (!out) {
+    if (quota) { aiQuotaUntil = Date.now() + 10 * 60 * 1000; if (!aiWarned) { aiWarned = true; toast('Se ha acabado el cupo gratis de la IA por ahora. Sigo con el lector normal y te enseño opciones para que elijas.'); } }
+    return null;
+  }
+  if (!out || !out.is_card) return null;
+  const lang = AI_LANGS.includes(out.language) ? out.language : 'en';
+  const numRaw = String(out.number || '').trim().replace(/\s+/g, '');
+  const tot = String(out.total || '').replace(/\D/g, '');
+  const digits = /^\d{1,3}$/.test(numRaw);
+  const readNum = numRaw ? (digits && tot ? `${numRaw.padStart(3, '0')}/${tot.padStart(3, '0')}` : numRaw) : '';
+  const latin = !['ja', 'ko', 'zh-tw', 'zh-cn', 'th'].includes(lang);
+  const nm = String(out.name || '').trim();
+  return {
+    lang, langGuessed: false, detected: true,
+    readName: latin ? nm : '', readNum, readNums: readNum && digits && tot ? [readNum] : [], readSet: String(out.set_code || '').trim(),
+    hint: latin ? '' : nm, hints: latin ? [] : [nm].filter(Boolean), dexNo: out.dex > 0 ? out.dex : null, nameEn: String(out.name_en || '').trim()
+  };
+}
+function aiModal(){
+  const on = !!aiCfg?.key;
+  const m = openModal(`<h2>Lector con IA</h2>
+    <p class="sub">${on ? 'La cámara lee tus cartas con la IA de Google en cualquier idioma. Si se acaba el cupo gratis del día o no hay conexión, usa el lector normal y te enseña opciones con foto para que elijas.'
+      : 'Con una clave gratis de Google, la cámara lee el nombre, el número, la edición y el idioma de cualquier carta (japonés, coreano, chino…) mucho mejor. Solo se hace una vez en cada dispositivo.'}</p>
+    ${on ? '' : `<ol class="steps">
+      <li>Abre <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> e inicia sesión con tu cuenta de Google.</li>
+      <li>Pulsa <b>Create API key</b> (Crear clave). No hace falta tarjeta.</li>
+      <li>Copia la clave, que empieza por <b>AIza</b> (con i mayúscula), y pégala aquí. Guárdala como una contraseña: la necesitarás en tus otros dispositivos.</li>
+    </ol>
+    <div class="grid2"><label class="full">Clave de Google AI<input class="field" id="aik" placeholder="AIza…" autocomplete="off" spellcheck="false"></label></div>`}
+    <div class="modal-actions">${on
+      ? `<button class="btn danger" id="aOff">Quitar la clave</button><button class="btn primary" id="xNo">Cerrar</button>`
+      : `<button class="btn ghost" id="xNo">Cancelar</button><button class="btn primary" id="aOn">Activar</button>`}</div>`);
+  m.querySelector('#xNo').onclick = closeModal;
+  if (on) m.querySelector('#aOff').onclick = () => { aiCfg = null; localStorage.removeItem(AI_KEY); setAiState(); closeModal(); toast('Lector con IA desactivado'); };
+  else m.querySelector('#aOn').onclick = async () => {
+    const k = m.querySelector('#aik').value.trim(), btn = m.querySelector('#aOn');
+    if (!/^AIza[\w-]{20,}$/.test(k)) return toast('Esa clave no parece de Google: tiene que empezar por AIza', true);
+    btn.disabled = true; btn.textContent = 'Comprobando…';
+    let ok = false;
+    for (const mod of AI_MODELS) {
+      try { const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${mod}`, { headers: { 'x-goog-api-key': k } }); if (r.ok) { ok = mod; break; } if (r.status === 400 || r.status === 401 || r.status === 403) break; } catch(e) {}
+    }
+    if (!ok) { btn.disabled = false; btn.textContent = 'Activar'; return toast('Google ha rechazado la clave o no hay conexión. Cópiala de nuevo, entera.', true); }
+    aiCfg = { key: k, model: ok }; localStorage.setItem(AI_KEY, JSON.stringify(aiCfg)); aiWarned = false; aiQuotaUntil = 0;
+    setAiState(); closeModal(); toast('¡Lector con IA activado! Prueba a escanear una carta.');
+  };
+}
+function setAiState(){ const b = $('#btnAi'); if (b) b.dataset.state = aiCfg?.key ? 'ok' : 'off'; }
+$('#btnAi').onclick = aiModal; setAiState();
+
 document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
 setInterval(() => { if (!document.hidden) syncNow(); }, 60000);
 
