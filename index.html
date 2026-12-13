@@ -383,6 +383,41 @@ a.icon-btn{font-size:11px;padding:6px 4px}
   .factors{grid-template-columns:1fr}
 }
 
+/* ===== Pantalla de cartas escaneadas ===== */
+.sheet{position:fixed;inset:0;z-index:45;background:var(--bg);overflow-y:auto;padding:0 max(16px,env(safe-area-inset-left)) 24px;animation:fade .2s}
+.sheet[hidden]{display:none}
+.sheet > *{max-width:980px;margin-left:auto;margin-right:auto}
+.sheet-head{position:sticky;top:0;z-index:2;display:grid;grid-template-columns:44px 1fr auto;align-items:center;gap:12px;
+  padding:max(14px,env(safe-area-inset-top)) 0 14px;background:var(--bg);border-bottom:1px solid var(--border);margin-bottom:14px}
+.sheet-head b{font-size:clamp(15px,4.4vw,18px);font-weight:700;hyphens:none;overflow-wrap:normal}
+.sheet-head small{display:block}
+.tabs{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))}
+.tab{padding:10px 6px;hyphens:none;overflow-wrap:normal;white-space:normal}
+@media (max-width:420px){.tab{font-size:11.5px;letter-spacing:.02em}}
+.sheet-head small{color:var(--muted);font-size:14px}
+.sheet .cam-x{background:var(--surface2);color:var(--text)}
+.sheet .batch-foot{bottom:12px}
+.linkbtn{background:none;border:none;color:var(--text);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px;font-weight:600;cursor:pointer;padding:0}
+body:has(#batchSheet:not([hidden])) .fab{display:none}
+
+/* ===== Botón fijo de cámara ===== */
+.fab{position:fixed;z-index:40;right:max(20px,env(safe-area-inset-right));bottom:max(20px,env(safe-area-inset-bottom));
+  display:flex;align-items:center;gap:10px;height:60px;padding:0 24px 0 20px;border:none;border-radius:999px;cursor:pointer;
+  background:var(--accent);color:#fff;font-weight:700;font-size:15px;letter-spacing:.02em;
+  box-shadow:0 0 0 4px rgba(10,10,10,.9),0 12px 32px rgba(225,6,0,.45);transition:transform .15s,box-shadow .2s}
+.fab svg{width:26px;height:26px}
+.fab:hover{transform:translateY(-2px)}
+.fab:active{transform:scale(.94)}
+.fab:focus-visible{outline:2px solid #fff;outline-offset:4px}
+body:has(.cam-overlay) .fab,body:has(#modalRoot .overlay) .fab{display:none}
+.wrap{padding-bottom:110px}
+.batch-foot{bottom:92px}
+@media (max-width:620px){
+  .fab{left:50%;right:auto;transform:translateX(-50%);height:64px;padding:0 28px}
+  .fab:hover{transform:translateX(-50%)}
+  .fab:active{transform:translateX(-50%) scale(.94)}
+}
+
 /* ===== Jerarquía tipográfica ===== */
 body{font-feature-settings:"ss01","cv11";-webkit-font-smoothing:antialiased}
 .prices b,.stat b,.price-box b,.market{font-variant-numeric:tabular-nums}
@@ -443,7 +478,6 @@ label .field{font-family:var(--font-main);text-transform:none;letter-spacing:0;f
   <nav class="tabs">
     <button class="tab active" data-tab="inventory">Inventario</button>
     <button class="tab" data-tab="search">Buscar cartas</button>
-    <button class="tab" data-tab="batch">Varias cartas</button>
     <button class="tab" data-tab="manual">Añadir a mano</button>
   </nav>
 
@@ -481,7 +515,6 @@ label .field{font-family:var(--font-main);text-transform:none;letter-spacing:0;f
     <div class="search-box">
       <select class="field" id="sLang"></select>
       <input class="field grow" id="sQuery" placeholder="Nombre y/o número: Charizard · 4/102 · Pikachu 25" style="flex:1;min-width:200px">
-      <button class="btn" id="scanBtn" title="Escanea una o varias cartas con la cámara"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M7 12h10"/></svg>Escanear</button>
       <button class="btn primary" id="sBtn">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Buscar
       </button>
@@ -491,25 +524,19 @@ label .field{font-family:var(--font-main);text-transform:none;letter-spacing:0;f
       <button class="btn" id="cmBtn">Añadir desde enlace</button>
       <a class="btn ghost" id="cmOpen" href="https://www.cardmarket.com/es/Pokemon" target="_blank" rel="noopener">Abrir Cardmarket ↗</a>
     </div>
-    <p class="hint">Con <b>Escanear</b> haces una foto a la carta (o a varias) y te digo al momento cuál es, su idioma, su valor según las últimas ventas y tus precios de compra y venta. Busca por nombre, por número (4 o 4/102) o por las dos cosas (Charizard 4). Escribe el nombre en el idioma elegido (en japonés, por ejemplo, リザードン para Charizard). También puedes copiar el enlace de una carta de Cardmarket o de Serebii y pegarlo aquí. Si una carta no tiene foto, se busca sola en Serebii por colección y número. Datos de TCGdex; los precios son la media de Cardmarket cuando están disponibles.</p>
+    <p class="hint">Con el <b>botón rojo de la cámara</b> (abajo, siempre a mano) haces una foto a la carta (o a varias) y te digo al momento cuál es, su idioma, su valor según las últimas ventas y tus precios de compra y venta. Busca por nombre, por número (4 o 4/102) o por las dos cosas (Charizard 4). Escribe el nombre en el idioma elegido (en japonés, por ejemplo, リザードン para Charizard). También puedes copiar el enlace de una carta de Cardmarket o de Serebii y pegarlo aquí. Si una carta no tiene foto, se busca sola en Serebii por colección y número. Datos de TCGdex; los precios son la media de Cardmarket cuando están disponibles.</p>
     <div class="grid" id="results"></div>
     <div class="status-msg" id="sStatus">Busca una carta para ver resultados ✨</div>
   </section>
 
-  <!-- VARIAS CARTAS -->
-  <section class="panel" id="tab-batch">
-    <div class="batch-in">
-      <label class="full">Una carta por línea: nombre y/o número. Pon “x2” si tienes varias iguales.
-        <textarea class="field" id="bList" rows="5" placeholder="Umbreon ex 161/131&#10;Charizard 4/102 x2&#10;Pikachu 25"></textarea></label>
-      <div class="batch-opts">
-        <label>Idioma<select class="field" id="bLang"></select></label>
-        <label>Estado<select class="field" id="bCond"></select></label>
-        <button type="button" class="btn" id="bScan">Escanear</button>
-        <button type="button" class="btn" id="bFactors">Ajustar estimación</button>
-        <button type="button" class="btn primary" id="bGo">Buscar todas</button>
-      </div>
+  <!-- CARTAS ESCANEADAS (pantalla de revisión del modo "Varias cartas" de la cámara) -->
+  <section class="sheet" id="batchSheet" hidden>
+    <div class="sheet-head">
+      <button class="cam-x" id="bClose" aria-label="Cerrar">✕</button>
+      <div><b>Cartas escaneadas</b><small id="bCount"></small></div>
+      <button class="btn primary" id="bMore">Escanear más</button>
     </div>
-    <p class="hint">Te doy un <b>valor de mercado estimado</b>: el precio de Cardmarket ajustado según el estado y el idioma de cada carta. Revísalo, cambia lo que quieras y añade o quita cada carta. Compra y venta siguen tus reglas (75 % y 110 %), y siempre puedes escribir tus propios precios.</p>
+    <p class="hint">Revisa cada carta: idioma, estado y precios se pueden cambiar. Compra y venta siguen tus reglas (75 % y 110 %). <button class="linkbtn" id="bFactors">Ajustar estimación</button></p>
     <div id="bRows"></div>
     <div class="batch-foot" id="bFoot" hidden>
       <div><span>Compra total</span><b id="bTBuy">0 €</b></div>
@@ -554,6 +581,10 @@ label .field{font-family:var(--font-main);text-transform:none;letter-spacing:0;f
   </section>
 </div>
 
+<button class="fab" id="fab" aria-label="Escanear cartas con la cámara" title="Escanear cartas">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+  <span>Escanear</span>
+</button>
 <div id="modalRoot"></div>
 <div id="toasts"></div>
 
@@ -1108,11 +1139,7 @@ function startScanner(mode){
       showScanResult(r);
       processScan(r, shot, o.lang);
     }
-  }, onDone: n => {
-    document.querySelector('.tab[data-tab="batch"]').click();
-    $('#bRows').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    toast(`${n} ${n === 1 ? 'carta escaneada' : 'cartas escaneadas'}: las tienes en Varias cartas`);
-  } });
+  }, onDone: () => openSheet() });
 }
 function showScanResult(r){
   const m = openModal(`<div class="brow" data-k="${r.key}"></div>
@@ -1126,11 +1153,9 @@ function showScanResult(r){
   });
   m.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.f === 'q') rowAction(r, 'retry'); });
 }
-$('#scanBtn').onclick = () => startScanner();
+
 
 /* ===== Varias cartas a la vez ===== */
-$('#bLang').innerHTML = langOptions('en');
-$('#bCond').innerHTML = condOptions('Near Mint');
 let batch = [], batchSeq = 0;
 const priceCache = {};
 /* Precio a partir de las últimas ventas de Cardmarket: media de 7 días → 30 días → tendencia */
@@ -1167,18 +1192,6 @@ function parseLine(line){
   const q = t.match(/(?:^|\s)(?:x\s*(\d{1,3})|(\d{1,3})\s*x)$/i) || t.match(/^(?:x\s*(\d{1,3})|(\d{1,3})\s*x)\s+/i);
   if (q) { qty = parseInt(q[1] || q[2], 10) || 1; t = t.replace(q[0], ' ').trim(); }
   return { text: t, qty };
-}
-async function runBatch(){
-  const lines = $('#bList').value.split('\n').map(parseLine).filter(l => l.text);
-  if (!lines.length) return toast('Escribe al menos una carta en la lista', true);
-  const lang = $('#bLang').value, cond = $('#bCond').value;
-  const fresh = lines.map(l => ({ key: ++batchSeq, query: l.text, qty: l.qty, lang, cond, status: 'loading', matches: [], idx: 0, chk: true }));
-  batch.push(...fresh);
-  $('#bList').value = '';
-  renderBatch();
-  let i = 0;
-  const worker = async () => { while (i < fresh.length) { const r = fresh[i++]; await loadRow(r); } };
-  await Promise.all([worker(), worker(), worker()]);
 }
 async function loadRow(r){
   let { name, num } = splitQuery(r.query);
@@ -1252,7 +1265,7 @@ function rowHTML(r){
         ${r.status === 'added' ? '<button class="btn" disabled>Añadida al inventario ✓</button>' : ''}
         ${r.status === 'ok' ? '<button class="btn primary" data-a="add">Añadir al inventario</button>' : ''}
         ${r.status === 'none' ? '<button class="btn" data-a="manual">Añadir a mano</button>' : ''}
-        ${r.status !== 'added' && !busy ? `<button class="btn danger" data-a="remove">${r.single ? 'Descartar' : 'Eliminar de la lista'}</button>` : ''}
+        ${r.status !== 'added' && !busy ? `<button class="btn danger" data-a="remove">Descartar</button>` : ''}
       </div>
     </div>`;
 }
@@ -1289,6 +1302,7 @@ function batchTotals(){
     ts += num(el.querySelector('[data-f="sell"]').value) * r.qty;
   }
   $('#bFoot').hidden = !pending;
+  const n = batch.length; $('#bCount').textContent = n ? ` · ${n} ${n === 1 ? 'carta' : 'cartas'}` : '';
   $('#bTBuy').textContent = eur(tb); $('#bTSell').textContent = eur(ts); $('#bTProfit').textContent = eur(ts - tb);
 }
 function addRow(r){
@@ -1301,6 +1315,14 @@ function addRow(r){
   r.status = 'added';
   renderRow(r);
 }
+function openSheet(){ $('#batchSheet').hidden = false; $('#batchSheet').scrollTop = 0; batchTotals(); }
+function closeSheet(){ $('#batchSheet').hidden = true; batch = []; $('#bRows').innerHTML = ''; batchTotals(); }
+$('#bMore').onclick = () => startScanner('multi');
+$('#bClose').onclick = async () => {
+  const pending = batch.filter(r => r.status !== 'added').length;
+  if (pending && !await confirmBox('¿Cerrar sin añadir?', `Hay <b>${pending}</b> ${pending === 1 ? 'carta' : 'cartas'} sin añadir al inventario. Si cierras, se descartan.`, 'Cerrar y descartar', true)) return;
+  closeSheet();
+};
 function appendRow(r){
   const d = document.createElement('div'); d.className = 'brow'; d.dataset.k = r.key;
   $('#bRows').appendChild(d); renderRow(r);
@@ -1318,7 +1340,7 @@ function rowAction(r, a){
     r.query = v; r.readNum = null; r.readName = null; r.status = 'loading'; r.matches = []; r.det = null; renderRow(r); loadRow(r);
   }
   if (a === 'manual') {
-    if (r.single) closeModal();
+    if (r.single) closeModal(); else $('#batchSheet').hidden = true;
     document.querySelector('.tab[data-tab="manual"]').click(); resetManual();
     const { name, num: n } = splitQuery(r.query);
     $('#mName').value = name; $('#mNum').value = n != null ? String(n) : '';
@@ -1342,10 +1364,8 @@ $('#bAddAll').onclick = async () => {
   if (!await confirmBox('¿Añadir todas?', `Se añadirán <b>${units}</b> cartas al inventario con los precios que ves en la lista.`, 'Añadir todas')) return;
   ready.forEach(addRow); refresh();
   toast(`${units} cartas añadidas al inventario ✨`);
+  if (!batch.some(r => r.status !== 'added')) { closeSheet(); document.querySelector('.tab[data-tab="inventory"]').click(); }
 };
-$('#bGo').onclick = runBatch;
-$('#bList').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) runBatch(); });
-$('#bScan').onclick = () => startScanner('multi');
 /* Ajustes de la estimación */
 $('#bFactors').onclick = () => {
   const row = (grp, k, label) => `<label>${esc(label)}<input class="field" inputmode="numeric" data-g="${grp}" data-k="${esc(k)}" value="${factors[grp][k] ?? 100}"></label>`;
@@ -2025,6 +2045,10 @@ function syncModal(){
 $('#btnSync').onclick = syncModal;
 document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
 setInterval(() => { if (!document.hidden) syncNow(); }, 60000);
+
+$('#fab').onclick = () => startScanner();
+/* Atajo: abrir la web con ?escanear (desde el icono del móvil) abre la cámara directamente */
+if (/[?&]escanear\b/.test(location.search)) setTimeout(() => startScanner(), 400);
 
 renderInventory();
 if (syncCfg && canSave) syncNow();
